@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>モンスト反射シミュレーター Pro</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; }
+        #controls { position: absolute; top: 10px; left: 10px; z-index: 100; background: rgba(0,0,0,0.85); padding: 12px; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; border: 1px solid #555; width: 250px; color: white; }
+        .row { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+        .slider-group { display: flex; align-items: center; gap: 8px; }
+        canvas { display: block; touch-action: none; background: #111; }
+        label, .btn { color: white; cursor: pointer; border: 1px solid #fff; padding: 6px; border-radius: 5px; font-size: 13px; background: #333; text-align: center; font-weight: bold; margin-bottom: 5px; }
+        input[type="range"] { flex: 1; accent-color: #f00; }
+        input[type="file"] { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="controls">
+    <label for="imgInput">📷 スクショを読み込む</label>
+    <input type="file" id="imgInput" accept="image/*">
+    
+    <div class="row">
+        <span>反射回数: <span id="reflectVal">10</span></span>
+        <input type="range" id="reflectRange" min="1" max="30" value="10">
+    </div>
+
+    <hr style="width:100%; border:0; border-top:1px solid #444;">
+    <p style="margin:0; font-size:11px; color:#aaa;">反射エリア調整（青枠を合わせる）</p>
+    
+    <div class="row">
+        <span>左右マージン:</span>
+        <input type="range" id="sideMargin" min="0" max="100" value="15">
+    </div>
+    <div class="row">
+        <span>上部カット:</span>
+        <input type="range" id="topMargin" min="0" max="300" value="130">
+    </div>
+    <div class="row">
+        <span>下部カット:</span>
+        <input type="range" id="bottomMargin" min="0" max="400" value="230">
+    </div>
+
+    <div class="btn" onclick="location.reload()">🔄 リセット</div>
+</div>
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const imgInput = document.getElementById("imgInput");
+
+// 各種調整パラメータ
+const sliders = {
+    reflect: document.getElementById("reflectRange"),
+    side: document.getElementById("sideMargin"),
+    top: document.getElementById("topMargin"),
+    bottom: document.getElementById("bottomMargin")
+};
+
+let img = null;
+let start = { x: 0, y: 0 }; 
+let target = { x: 0, y: 0 }; 
+let isDraggingStart = false; 
+let isDraggingAngle = false; 
+
+imgInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+        const newImg = new Image();
+        newImg.onload = () => {
+            img = newImg;
+            resizeCanvas();
+            start.x = canvas.width / 2;
+            start.y = canvas.height * 0.7;
+            target.x = start.x;
+            target.y = start.y - 100;
+            draw();
+        };
+        newImg.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+});
+
+function resizeCanvas() {
+    if(!img) return;
+    const scale = window.innerHeight / img.height;
+    canvas.width = img.width * scale;
+    canvas.height = window.innerHeight;
+}
+
+// スライダー動かした時に再描画
+Object.values(sliders).forEach(s => s.oninput = () => {
+    if(s.id === "reflectRange") document.getElementById("reflectVal").innerText = s.value;
+    draw();
+});
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    // 壁の位置を計算（スライダーの値を使用）
+    const wallL = parseInt(sliders.side.value);
+    const wallR = canvas.width - wallL;
+    const wallT = parseInt(sliders.top.value);
+    const wallB = canvas.height - parseInt(sliders.bottom.value);
+
+    // 反射エリアのガイド表示（青い枠）
+    ctx.strokeStyle = "rgba(0, 200, 255, 0.5)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeRect(wallL, wallT, wallR - wallL, wallB - wallT);
+
+    // 反射線の計算
+    let currX = start.x;
+    let currY = start.y;
+    let dx = target.x - start.x;
+    let dy = target.y - start.y;
+    if (Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1) dy = -1;
+
+    ctx.strokeStyle = "rgba(255, 0, 0, 0.9)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([8, 4]); 
+    ctx.beginPath();
+    ctx.moveTo(currX, currY);
+
+    const maxRef = parseInt(sliders.reflect.value);
+    for (let i = 0; i < maxRef; i++) {
+        let tX = dx > 0 ? (wallR - currX) / dx : (wallL - currX) / dx;
+        let tY = dy > 0 ? (wallB - currY) / dy : (wallT - currY) / dy;
+        let t = Math.min(tX, tY);
+
+        currX += dx * t;
+        currY += dy * t;
+        ctx.lineTo(currX, currY);
+
+        if (t === tX) dx = -dx;
+        else dy = -dy;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 起点
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 20, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 0, 0, 0.4)";
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+}
+
+const getPos = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.touches ? e.touches[0].clientX : e.clientX;
+    const cy = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: cx - rect.left, y: cy - rect.top };
+};
+
+canvas.addEventListener("touchstart", (e) => {
+    const p = getPos(e);
+    if (Math.hypot(p.x - start.x, p.y - start.y) < 40) isDraggingStart = true;
+    else { isDraggingAngle = true; target.x = p.x; target.y = p.y; }
+    draw();
+    e.preventDefault();
+}, {passive: false});
+
+window.addEventListener("touchmove", (e) => {
+    if (!isDraggingStart && !isDraggingAngle) return;
+    const p = getPos(e);
+    if (isDraggingStart) { start.x = p.x; start.y = p.y; }
+    else { target.x = p.x; target.y = p.y; }
+    draw();
+    e.preventDefault();
+}, {passive: false});
+
+window.addEventListener("touchend", () => { isDraggingStart = isDraggingAngle = false; });
+canvas.addEventListener("mousedown", (e) => {
+    const p = getPos(e);
+    if (Math.hypot(p.x - start.x, p.y - start.y) < 40) isDraggingStart = true;
+    else { isDraggingAngle = true; target.x = p.x; target.y = p.y; }
+    draw();
+});
+window.addEventListener("mousemove", (e) => {
+    if (!isDraggingStart && !isDraggingAngle) return;
+    const p = getPos(e);
+    if (isDraggingStart) { start.x = p.x; start.y = p.y; }
+    else { target.x = p.x; target.y = p.y; }
+    draw();
+});
+window.addEventListener("mouseup", () => { isDraggingStart = isDraggingAngle = false; });
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+draw();
+</script>
+
+</body>
+</html>
